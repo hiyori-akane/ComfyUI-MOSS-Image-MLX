@@ -70,7 +70,7 @@ uv の場所は、環境変数 `MOSS_UV` で指定できます。
 
 MOSS-Image を微調整したモデル（MossYume など）は、`model_path` / `transformer` で使えます。どちらも空のときは、これまでと同じ動きです。
 
-- 読めるのは diffusers の形のフォルダです（`transformer/`、`vae/`、`text_encoder/`、`tokenizer/`）。ComfyUI 用の1ファイル（`diffusion_models/*.safetensors`）は、そのままでは読めません。先に変換してください。
+- 読めるのは diffusers の形のフォルダです（`transformer/`、`vae/`、`text_encoder/`、`tokenizer/`）。ComfyUI 用の1ファイル（`diffusion_models/*.safetensors`）は、そのままでは読めません。先に変換してください（MossYume などは、下の「MossYume など微調整したモデルを使う」の手順で変換できます）。
 - **mflux**：`model_path` に変換後のフォルダ（`transformer/` がある所）を入れます。`model` は元になったモデルに合わせます（MossYume は Base が元なので `base`）。CLI には `--model <フォルダ> --base-model moss-image-<model>` が渡ります。
 - **felix 版**：`transformer` に変換後のフォルダの `transformer/` を入れます。文章エンコーダーと VAE は `model` の段（8bit / compact）のものを使います。読み込むときに `--dit-quant 8` で 8 ビットにします。両方の段の `transformer/config.json`（[`VisualInference/MOSS-Image-SFT-MLX-8bit`](https://huggingface.co/VisualInference/MOSS-Image-SFT-MLX-8bit) と [`VisualInference/MOSS-Image-SFT-MLX-compact`](https://huggingface.co/VisualInference/MOSS-Image-SFT-MLX-compact)）が 8 ビット・group_size 64 で、felix 版の `--dit-quant 8` も 8 ビット・group_size 64 のためです（2026-12-11 に確認）。
 - felix 版の turbo は SFT の transformer 専用です。`transformer` を入れると turbo は自動でオフになり、ログに1行出ます。
@@ -82,6 +82,116 @@ MOSS-Image を微調整したモデル（MossYume など）は、`model_path` / 
 どちらの CLI も、既定ではネガティブ（uncond）側の計算で 22 層目を飛ばします（公式の設定）。`uncond_layer_skip` をオフにすると、飛ばさずに計算します。CLI には mflux なら `--uncond-skip-layers`（値なし）、felix 版なら `--uncond-skip-layers ""` が渡ります。微調整したモデルで、公式の設定が合うかを比べるときに使います。
 
 追加の入力は ComfyUI の「optional」にあります。前に保存した PNG のグラフには無いので、送り直すと既定値（空・オン）で動き、これまでと同じ CLI の引数になります。
+
+## MossYume など微調整したモデルを使う
+
+[MossYume](https://huggingface.co/duongve/MossYume) は、duongve さんが [OpenMOSS-Team/MOSS-Image-Base](https://huggingface.co/OpenMOSS-Team/MOSS-Image-Base) を微調整したモデルです（ライセンスは Apache-2.0）。モデルカードによると、アニメの画像と実写の画像を 1:1 で学習しています。
+
+MossYume は ComfyUI 用の1ファイル（`diffusion_models/MossYume_v02.safetensors`、bf16、10,164,655,808 バイト）で配られています。1層ごとに q/k/v が1つのキー（`proj.qkv.weight`）にまとまっているので、mflux と felix 版はそのままでは読めません。[`tools/convert_mossyume.py`](./tools/convert_mossyume.py) で diffusers の形に変換してから、`model_path` / `transformer` に入れて使います。MOSS-Image-Base を微調整したほかのモデルも、同じ形（ComfyUI 用の1ファイルで、q/k/v がまとまっている）なら、同じ手順で変換できます。
+
+**このリポジトリにモデルの重みは入っていません。** MossYume のファイルは、各自で Hugging Face から取ってきてください。重みのライセンスとモデルカードは、配布元で確認してください。
+
+### 変換スクリプトがすること
+
+- 標準ライブラリだけで動きます（torch / numpy / safetensors / mlx は不要）。Python 3.9 以上で動きます（macOS の `/usr/bin/python3` でも動きます）。
+- 読むのは safetensors のヘッダーと、書き出すのに必要なバイト列だけです。64 MiB ずつコピーするので、メモリはほとんど使いません。
+- キーの前に `model.diffusion_model.` などの接頭辞があれば、取り除きます。
+- `layers.N.proj.qkv.weight`（形 [9216, 3072]）を、`proj.q` / `proj.k` / `proj.v`（それぞれ [3072, 3072]）に分けます。行の前から q、k、v の順です（ComfyUI の読み込み処理が `.chunk(3)` で分けるのと同じ順）。
+- 変換後のキーと形が、基準にする MOSS-Image-Base の `transformer/` とすべて一致するかを確かめます。一致しないときは一覧を出し、何も書かずに終了コード 1 で終わります。`rope.bands`（mflux も felix 版も、読み込むときに捨てる定数）は、片方にしか無くても不一致にしません。
+- `--out` の `transformer/` に、diffusers と同じ名前の分割ファイルと索引（`diffusion_pytorch_model.safetensors.index.json`）を書き、`config.json` を基準からコピーします。
+- 途中のフォルダに書き、最後に名前を変えます。途中で止まっても、完成したように見えるフォルダは残りません。`--out` に中身があると上書きしません（置き換えるときは `--force` を付けます）。
+
+### 手順
+
+#### 1. MossYume を取ってくる
+
+[duongve/MossYume](https://huggingface.co/duongve/MossYume) から `diffusion_models/MossYume_v02.safetensors`（約 10.2 GB）を取ってきます。Hugging Face の CLI を使うなら、次のようにします。
+
+```sh
+hf download duongve/MossYume diffusion_models/MossYume_v02.safetensors
+```
+
+#### 2. MOSS-Image-Base の snapshot を探す
+
+基準には、MOSS-Image-Base の diffusers 形式の snapshot（`transformer/`、`vae/`、`text_encoder/`、`tokenizer/` があるフォルダ）を使います。mflux で一度 `model` を `base` にして動かしていれば、Hugging Face のキャッシュにあります。`<hash>` の部分は環境ごとに違います。
+
+```sh
+ls ~/.cache/huggingface/hub/models--OpenMOSS-Team--MOSS-Image-Base/snapshots/
+```
+
+以下では、次のように置いたとします（`OUT` は書き出し先。約 10.2 GB の空きが要ります）。
+
+```sh
+SRC=~/.cache/huggingface/hub/models--duongve--MossYume/snapshots/<hash>/diffusion_models/MossYume_v02.safetensors
+BASE=~/.cache/huggingface/hub/models--OpenMOSS-Team--MOSS-Image-Base/snapshots/<hash>
+OUT=~/models/MossYume-v02-diffusers
+```
+
+#### 3. `--dry-run` で確かめる
+
+何も書かずに、形式と突き合わせの結果だけを表示します。ノードのフォルダ（このリポジトリの一番上）で動かします。
+
+```sh
+python3 tools/convert_mossyume.py --src "$SRC" --base "$BASE" --out "$OUT" --dry-run
+```
+
+MossYume v0.2 では、次のような表示になります（パスと、キーの対応の例は一部を省いています）。
+
+```
+入力: .../MossYume_v02.safetensors（10.16 GB、テンソル 379 個）
+  接頭辞: なし
+  q/k/v がまとまった形式: はい（分けるもの 42 個）
+  書き出すテンソル: 463 個、10.16 GB
+  キーの対応（例）:
+    layers.0.proj.qkv.weight → layers.0.proj.q.weight [3072, 3072]
+    ...
+基準: .../transformer（テンソル 463 個）
+基準（transformer）との突き合わせ: 一致しました
+```
+
+- MossYume には `rope.bands` も入っているので、入力は 379 個です（基準の 463 個 − 42 層 × 2）。
+- 「問題あり」と出たときは、変換しないでください。表示された一覧で、どのキーが足りない・余分・形が違うかが分かります。
+- `--out` にすでに中身があると、「注意: このままでは本番の変換は止まります。」と出ます。置き換えてよいなら、本番で `--force` を付けます。
+
+#### 4. 変換する
+
+```sh
+python3 tools/convert_mossyume.py --src "$SRC" --base "$BASE" --out "$OUT"
+```
+
+終わると、ComfyUI を通さずに CLI で試すときのコマンドが表示されます。
+
+#### 5. ノードに設定する
+
+| ノード | model | そのほかの入力 |
+|---|---|---|
+| MOSS Image (mflux) | `base` | `quantize` = `8`、`model_path` = `$OUT` のパス |
+| MOSS Image (felix) | `8bit` | `transformer` = `$OUT/transformer` のパス、`turbo` = オフ |
+
+- `uncond_layer_skip` は、どちらのノードでも既定（オン）のままで使えます。オフにすると、ネガティブ側で 22 層目を飛ばさずに計算します（上の「uncond_layer_skip」を参照）。
+- モデルカードのおすすめは cfg 3〜5 です。
+
+### 注意
+
+- felix 版の turbo は使えません。turbo は SFT の transformer 専用のためです。`transformer` を入れると、ノードが turbo を自動でオフにします。
+- `$OUT` の `vae/`、`text_encoder/`、`tokenizer/` などは、Base の snapshot へのシンボリックリンクです。Hugging Face のキャッシュを整理して Base を消すと、`$OUT` も使えなくなります。
+- ComfyUI の標準のサンプラー（モデルカードのおすすめは `er_sde` / `simple`）で作った画像とは、同じ seed でも同じになりません。mflux と felix 版は、それぞれ自分のスケジュールで生成するためです。
+- `model_path` / `transformer` のパスは、`/` で始まる絶対パスか、`~` で始めて書きます。相対パスは ComfyUI を起動したフォルダから数えられるので、思った場所にならないことがあります。
+
+### 動作確認（MossYume）
+
+2026-12-11 に、M1 Max 64GB の Mac で確かめました。生成の時間は、ComfyUI のログの「Prompt executed」の値です（768×1152、30 steps、cfg 4、seed 42）。
+
+- 取得：`MossYume_v02.safetensors`（10,164,655,808 バイト）の取得に約 194 秒
+- `--dry-run`：一致しました（接頭辞なし、分けた qkv 42 個、入力 379 個、出力 463 個、基準 463 個）
+- 変換：約 3 秒
+
+| ノード | 設定 | uncond_layer_skip オン | uncond_layer_skip オフ |
+|---|---|---|---|
+| MOSS Image (mflux) | `base`、q8 | 450 秒 | 440 秒 |
+| MOSS Image (felix) | `8bit`、turbo オフ | 462 秒 | 483 秒 |
+
+ピークメモリは、まだ正しく測れていません。
 
 ## ワークフローの例
 
@@ -105,7 +215,7 @@ MOSS-Image を微調整したモデル（MossYume など）は、`model_path` / 
 
 ## テスト
 
-偽の CLI を使うので、MLX が無い環境でも動きます。
+偽の CLI を使うので、MLX が無い環境でも動きます。変換スクリプト（`tools/convert_mossyume.py`）のテストも、小さな偽の safetensors で一緒に動きます。
 
 ```sh
 python3 -m unittest discover -s tests -v
@@ -123,3 +233,8 @@ M1 Max 64GB、ComfyUI デスクトップ版で確かめました。
 ## ライセンス
 
 MIT（[LICENSE](./LICENSE)）。mflux は MIT、moss-image-mlx は Apache-2.0 です。
+
+このリポジトリにモデルの重みは入っていません。ノードと変換スクリプトが使うモデルは、次の配布元のものです。
+
+- [MOSS-Image](https://github.com/OpenMOSS/MOSS-Image)（[OpenMOSS-Team/MOSS-Image-Base](https://huggingface.co/OpenMOSS-Team/MOSS-Image-Base) など）：OpenMOSS-Team、Apache-2.0
+- [MossYume](https://huggingface.co/duongve/MossYume)（MOSS-Image-Base の微調整）：duongve、Apache-2.0
