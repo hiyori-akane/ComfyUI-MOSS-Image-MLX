@@ -105,25 +105,61 @@ MossYume は ComfyUI 用の1ファイル（`diffusion_models/MossYume_v02.safete
 
 #### 1. MossYume を取ってくる
 
-[duongve/MossYume](https://huggingface.co/duongve/MossYume) から `diffusion_models/MossYume_v02.safetensors`（約 10.2 GB）を取ってきます。Hugging Face の CLI を使うなら、次のようにします。
+[duongve/MossYume](https://huggingface.co/duongve/MossYume) から `diffusion_models/MossYume_v02.safetensors`（約 10.2 GB）を取ってきます。どれか1つの方法で取れば十分です。
 
-```sh
-hf download duongve/MossYume diffusion_models/MossYume_v02.safetensors
-```
+- **ComfyUI ですでに使っている場合:** `ComfyUI/models/diffusion_models/` などに置いてあるファイルを、そのまま `--src` に渡せます。取り直す必要はありません。
+- **Hugging Face の CLI を使う場合:** `--local-dir` を付けると、キャッシュではなく分かりやすい場所に保存できます。
 
-#### 2. MOSS-Image-Base の snapshot を探す
+  ```sh
+  hf download duongve/MossYume diffusion_models/MossYume_v02.safetensors --local-dir ~/models/MossYume
+  ```
 
-基準には、MOSS-Image-Base の diffusers 形式の snapshot（`transformer/`、`vae/`、`text_encoder/`、`tokenizer/` があるフォルダ）を使います。mflux で一度 `model` を `base` にして動かしていれば、Hugging Face のキャッシュにあります。`<hash>` の部分は環境ごとに違います。
+  保存先は `~/models/MossYume/diffusion_models/MossYume_v02.safetensors` になります。`hf` が無いときは、`pip install -U huggingface_hub` で入ります。
+- **ブラウザで取る場合:** モデルのページの「Files and versions」から `diffusion_models/MossYume_v02.safetensors` を開き、ダウンロードします。保存した場所を `--src` に渡します。
+
+#### 2. MOSS-Image-Base を用意する
+
+基準には、MOSS-Image-Base の diffusers 形式のフォルダ（`transformer/`、`vae/`、`text_encoder/`、`tokenizer/` などがあるフォルダ）を使います。変換スクリプトは `transformer/` で突き合わせをし、それ以外は変換先からこのフォルダへのシンボリックリンクにします。
+
+**すでにある場合:** mflux のノードで一度 `model` を `base` にして動かしていれば、Hugging Face のキャッシュにあります。`<hash>` の部分は環境ごとに違います。`HF_HOME` を変えているときは、`~/.cache/huggingface` をその場所に読み替えてください。
 
 ```sh
 ls ~/.cache/huggingface/hub/models--OpenMOSS-Team--MOSS-Image-Base/snapshots/
 ```
 
-以下では、次のように置いたとします（`OUT` は書き出し先。約 10.2 GB の空きが要ります）。
+**無い場合:** 使うノードによって、取るものが違います。
+
+- **mflux のノードで使う場合:** 全部が要ります（約 27 GB。text_encoder が約 16.8 GB、transformer が約 10.2 GB）。
+
+  ```sh
+  hf download OpenMOSS-Team/MOSS-Image-Base --local-dir ~/models/MOSS-Image-Base
+  ```
+
+- **felix 版のノードだけで使う場合:** `transformer/` だけで足ります（約 10.2 GB）。felix 版は、text_encoder と VAE を、ノードの `model`（`8bit` など）で選んだ MLX 版のモデルから読むためです。
+
+  ```sh
+  hf download OpenMOSS-Team/MOSS-Image-Base --include "transformer/*" --local-dir ~/models/MOSS-Image-Base
+  ```
+
+  あとで mflux でも使いたくなったら、`--include` を外して取り直し、変換もやり直してください（シンボリックリンクを作り直すため）。やり直すときは `--force` を付けるか、先に `$OUT` を消してください。
+
+`--local-dir` で取ったフォルダは、キャッシュの snapshot と同じように `--base` に渡せます。
+
+#### 置き場所を決める
+
+以下では、次のように置いたとします（`OUT` は書き出し先。約 10.2 GB の空きが要ります）。自分の置き場所に合わせて書き換えてください。
+
+どちらか片方の組だけを使ってください（両方を貼ると、後に書いたほうが使われます）。
 
 ```sh
+# キャッシュにあるものを使う場合
 SRC=~/.cache/huggingface/hub/models--duongve--MossYume/snapshots/<hash>/diffusion_models/MossYume_v02.safetensors
 BASE=~/.cache/huggingface/hub/models--OpenMOSS-Team--MOSS-Image-Base/snapshots/<hash>
+
+# --local-dir で取った場合
+SRC=~/models/MossYume/diffusion_models/MossYume_v02.safetensors
+BASE=~/models/MOSS-Image-Base
+
 OUT=~/models/MossYume-v02-diffusers
 ```
 
@@ -180,7 +216,7 @@ python3 tools/convert_mossyume.py --src "$SRC" --base "$BASE" --out "$OUT"
 ### 注意
 
 - felix 版の turbo は使えません。turbo は SFT の transformer 専用のためです。`transformer` を入れると、ノードが turbo を自動でオフにします。
-- `$OUT` の `vae/`、`text_encoder/`、`tokenizer/` などは、Base の snapshot へのシンボリックリンクです。Hugging Face のキャッシュを整理して Base を消すと、`$OUT` も使えなくなります。
+- `$OUT` の `vae/`、`text_encoder/`、`tokenizer/` などは、`--base` に渡したフォルダへのシンボリックリンクです。Hugging Face のキャッシュを整理したり、`--local-dir` のフォルダを消したりして Base が無くなると、`$OUT` も mflux では使えなくなります。
 - ComfyUI の標準のサンプラー（モデルカードのおすすめは `er_sde` / `simple`）で作った画像とは、同じ seed でも同じになりません。mflux と felix 版は、それぞれ自分のスケジュールで生成するためです。
 
 ### 動作確認（MossYume）
