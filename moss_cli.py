@@ -53,7 +53,9 @@ class InputError(ValueError):  # class 名前(親): で親クラスを引き継�
 
 
 # felix 版で --transformer を使うときの --dit-quant。どちらの段も DiT（transformer）は 8 ビット。
-# compact は文章エンコーダーだけ 6 ビットで、DiT は 8bit と同じ（felix 版 README の Tiers の表）
+# 両方の段の transformer/config.json が 8 ビット・group_size 64（2026-12-11 に Hugging Face の
+# VisualInference/MOSS-Image-SFT-MLX-8bit と -compact で確認）。felix 版の --dit-quant 8 も 8 ビット・group_size 64。
+# compact は文章エンコーダーだけ 6 ビットで、DiT は 8bit と同じ
 FELIX_DIT_QUANT = {"8bit": "8", "compact": "8"}  # {キー: 値} は dict（辞書）。段の名前 → --dit-quant の値
 
 
@@ -143,7 +145,7 @@ def _loras(p: dict) -> list[tuple[str, float]]:
 def _path(p: dict, name: str) -> str:  # -> str は「戻り値は文字列」という型ヒント
     """追加の入力（パス）を読む。古い保存データには無いので get で既定値 "" にする。~ は展開する"""
     raw = p.get(name, "").strip()  # get(キー, 既定値) はキーが無いとき既定値を返す。strip は前後の空白を消す
-    return str(Path(raw).expanduser().absolute()) if raw else ""  # A if 条件 else B。~ を展開して絶対パスにする。空なら ""
+    return str(Path(raw).expanduser().absolute()) if raw else ""  # A if 条件 else B。~ を展開して絶対パスにする（相対パスは今の作業フォルダ＝ComfyUI を起動したフォルダから数える）。空なら ""
 
 
 def _skip_off(p: dict) -> bool:  # -> bool は戻り値が True / False
@@ -258,6 +260,11 @@ def _kill_group(proc: subprocess.Popen) -> None:
         return
 
 
+def _has_safetensors(folder: Path) -> bool:  # Path を受け取り、True / False を返す
+    """folder に *.safetensors が1つでもあれば True。._ で始まる macOS のゴミファイルは数えない"""
+    return any(not f.name.startswith("._") for f in folder.glob("*.safetensors"))  # glob はパターンに合うファイルを探す。any は「1つでも真があれば True」。(式 for ...) は順に作るだけの書き方
+
+
 def check_inputs(kind: str, p: dict, on_log: Callable[[str], None] = print) -> None:  # = print は省略時の既定値。-> None は何も返さない
     """CLI を動かす前に、追加の入力を確かめる。使えないときは InputError を投げる"""
     name = "model_path" if kind == "mflux" else "transformer"  # ノードごとのパスの入力名
@@ -266,10 +273,19 @@ def check_inputs(kind: str, p: dict, on_log: Callable[[str], None] = print) -> N
         return  # ここで関数を抜ける
     if not Path(path).is_dir():  # フォルダとして存在しない
         raise InputError(f"{name} のフォルダがありません: {path}")  # raise で例外を投げる（ComfyUI の画面にこの文が出る）
-    if kind == "mflux" and not (Path(path) / "transformer").is_dir():  # mflux は diffusers の形（transformer/ など）を読む
-        raise InputError(f"{name} に transformer/ がありません。変換後のフォルダ（transformer/ と vae/ などがある所）を指定してください: {path}")  # 同上
-    if kind == "felix" and not (Path(path) / "config.json").is_file():  # felix 版は transformer/ の中を直接読む
-        raise InputError(f"{name} に config.json がありません。変換後のフォルダの transformer/ を指定してください: {path}")  # 同上
+    if kind == "mflux":  # mflux は diffusers の形（transformer/ と vae/ など）を読む
+        tdir = Path(path) / "transformer"  # Path は / でパスをつなげられる
+        if not tdir.is_dir():  # transformer/ が無い（transformer/ そのものを渡したときなど）
+            raise InputError(f"{name} に transformer/ がありません。変換後のフォルダ（transformer/ と vae/ などがある所）を指定してください: {path}")  # InputError を投げる（上と同じ書き方）
+        if not _has_safetensors(tdir):  # 重みのファイルが1つも無い（変換が途中で止まったときなど）
+            raise InputError(f"{name} の transformer/ に *.safetensors がありません。変換が終わっているか確かめてください: {path}")  # InputError を投げる
+        if not (Path(path) / "vae").is_dir():  # vae/ が無い（リンクが切れているときも is_dir は False）
+            raise InputError(f"{name} に vae/ がありません。変換後のフォルダ（transformer/ と vae/ などがある所）を指定してください: {path}")  # InputError を投げる
+    if kind == "felix":  # felix 版は transformer/ の中を直接読む
+        if not (Path(path) / "config.json").is_file():  # transformer/ の設定ファイルが無い（1つ上のフォルダを渡したときなど）
+            raise InputError(f"{name} に config.json がありません。変換後のフォルダの transformer/ を指定してください: {path}")  # InputError を投げる
+        if not _has_safetensors(Path(path)):  # 重みのファイルが1つも無い
+            raise InputError(f"{name} に *.safetensors がありません。変換が終わっているか確かめてください: {path}")  # InputError を投げる
     if kind == "felix" and p["turbo"]:  # turbo がオンのまま transformer を差し替えた
         on_log("[MOSS Image] turbo は SFT の transformer 専用なので、transformer を指定したため turbo をオフにしました")  # 1行だけ知らせる
 

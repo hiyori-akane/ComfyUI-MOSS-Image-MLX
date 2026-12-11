@@ -72,9 +72,10 @@ MOSS-Image を微調整したモデル（MossYume など）は、`model_path` / 
 
 - 読めるのは diffusers の形のフォルダです（`transformer/`、`vae/`、`text_encoder/`、`tokenizer/`）。ComfyUI 用の1ファイル（`diffusion_models/*.safetensors`）は、そのままでは読めません。先に変換してください。
 - **mflux**：`model_path` に変換後のフォルダ（`transformer/` がある所）を入れます。`model` は元になったモデルに合わせます（MossYume は Base が元なので `base`）。CLI には `--model <フォルダ> --base-model moss-image-<model>` が渡ります。
-- **felix 版**：`transformer` に変換後のフォルダの `transformer/` を入れます。文章エンコーダーと VAE は `model` の段（8bit / compact）のものを使います。読み込むときに `--dit-quant 8` で 8 ビットにします（どちらの段も DiT は 8 ビットのため）。
+- **felix 版**：`transformer` に変換後のフォルダの `transformer/` を入れます。文章エンコーダーと VAE は `model` の段（8bit / compact）のものを使います。読み込むときに `--dit-quant 8` で 8 ビットにします。両方の段の `transformer/config.json`（[`VisualInference/MOSS-Image-SFT-MLX-8bit`](https://huggingface.co/VisualInference/MOSS-Image-SFT-MLX-8bit) と [`VisualInference/MOSS-Image-SFT-MLX-compact`](https://huggingface.co/VisualInference/MOSS-Image-SFT-MLX-compact)）が 8 ビット・group_size 64 で、felix 版の `--dit-quant 8` も 8 ビット・group_size 64 のためです（2026-12-11 に確認）。
 - felix 版の turbo は SFT の transformer 専用です。`transformer` を入れると turbo は自動でオフになり、ログに1行出ます。
-- パスに `~` を使えます。フォルダが無いときは、CLI を動かす前にエラーになります。
+- パスは `/` で始まる絶対パスか、`~` で始めて書きます。相対パスは ComfyUI を起動したフォルダから数えられるので、思った場所にならないことがあります。
+- フォルダが無いとき、`*.safetensors` が無いとき、mflux で `vae/` が無いときは、CLI を動かす前にエラーになります。
 
 ### uncond_layer_skip
 

@@ -85,9 +85,9 @@ class MossImageFelix:
 
     @classmethod
     def INPUT_TYPES(cls):
-        return _inputs(["8bit", "compact"], {"turbo": ("BOOLEAN", {"default": True})},  # 同上
+        return _inputs(["8bit", "compact"], {"turbo": ("BOOLEAN", {"default": True})},  # 3つ目の引数が "optional" の入力（mflux と同じ書き方）
                        # transformer: 変換したフォルダの transformer/。空なら段（8bit / compact）のものを使う
-                       {"transformer": ("STRING", {"default": ""}), **UNCOND_LAYER_SKIP})  # 同上
+                       {"transformer": ("STRING", {"default": ""}), **UNCOND_LAYER_SKIP})  # **UNCOND_LAYER_SKIP で mflux と同じ uncond_layer_skip を足す
 
     def generate(self, **p):
         return _run("felix", p)
