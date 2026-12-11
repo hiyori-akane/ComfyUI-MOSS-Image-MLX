@@ -58,10 +58,29 @@ uv の場所は、環境変数 `MOSS_UV` で指定できます。
 | `quantize` | 8 / 6 / 5 / 4 / 3 | — | 既定 8 |
 | `turbo` | — | ○ | 既定オン |
 | `lora_1` / `lora_2` と強さ | ○ | ○ | 空なら使わない。mflux は `repo:ファイル名`（Hugging Face）かパス。felix 版は kohya 形式のファイルのパス |
+| `model_path`（追加の入力） | ○ | — | 微調整したモデルのフォルダ。空なら公式のモデル。下の「微調整したモデルを使う」を参照 |
+| `transformer`（追加の入力） | — | ○ | 差し替える `transformer/` のフォルダ。空なら段（8bit / compact）のもの |
+| `uncond_layer_skip`（追加の入力） | ○ | ○ | 既定オン。オフにすると、ネガティブ側で 22 層目を飛ばす処理をやめる |
 
 - 実行の前に、ComfyUI が持っているモデルを解放します。MLX が統合メモリを使うためです。
 - 実行中に ComfyUI でキャンセルすると、CLI のプロセスを止めます。
 - 初回はモデルの重みを Hugging Face から取ってきます（数十 GB、時間がかかります）。felix 版の重みは [`VisualInference/MOSS-Image-SFT-MLX-8bit`](https://huggingface.co/VisualInference/MOSS-Image-SFT-MLX-8bit) です。重みのライセンスは各配布元で確認してください。
+
+## 微調整したモデルを使う
+
+MOSS-Image を微調整したモデル（MossYume など）は、`model_path` / `transformer` で使えます。どちらも空のときは、これまでと同じ動きです。
+
+- 読めるのは diffusers の形のフォルダです（`transformer/`、`vae/`、`text_encoder/`、`tokenizer/`）。ComfyUI 用の1ファイル（`diffusion_models/*.safetensors`）は、そのままでは読めません。先に変換してください。
+- **mflux**：`model_path` に変換後のフォルダ（`transformer/` がある所）を入れます。`model` は元になったモデルに合わせます（MossYume は Base が元なので `base`）。CLI には `--model <フォルダ> --base-model moss-image-<model>` が渡ります。
+- **felix 版**：`transformer` に変換後のフォルダの `transformer/` を入れます。文章エンコーダーと VAE は `model` の段（8bit / compact）のものを使います。読み込むときに `--dit-quant 8` で 8 ビットにします（どちらの段も DiT は 8 ビットのため）。
+- felix 版の turbo は SFT の transformer 専用です。`transformer` を入れると turbo は自動でオフになり、ログに1行出ます。
+- パスに `~` を使えます。フォルダが無いときは、CLI を動かす前にエラーになります。
+
+### uncond_layer_skip
+
+どちらの CLI も、既定ではネガティブ（uncond）側の計算で 22 層目を飛ばします（公式の設定）。`uncond_layer_skip` をオフにすると、飛ばさずに計算します。CLI には mflux なら `--uncond-skip-layers`（値なし）、felix 版なら `--uncond-skip-layers ""` が渡ります。微調整したモデルで、公式の設定が合うかを比べるときに使います。
+
+追加の入力は ComfyUI の「optional」にあります。前に保存した PNG のグラフには無いので、送り直すと既定値（空・オン）で動き、これまでと同じ CLI の引数になります。
 
 ## ワークフローの例
 

@@ -2,6 +2,7 @@
 
 クラス名と入力名は、保存された PNG の prompt（API 形式のグラフ）に残る。変えると、
 取り込み済みの画像を再生成できなくなるので変えない。入力を足すときは既定値を必ず付ける。
+足す入力は "optional" に置き、コードでは p.get(名前, 既定値) で読む。古い PNG のグラフには無いため。
 """
 import comfy.model_management as mm
 import comfy.utils
@@ -17,8 +18,8 @@ except ImportError:  # テストから直接 import したとき
 CATEGORY = "MOSS Image (MLX)"
 
 
-def _inputs(models: list[str], extra: dict) -> dict:
-    return {"required": {
+def _inputs(models: list[str], extra: dict, optional: dict | None = None) -> dict:  # dict | None は「dict か None」。= None で省略できる
+    required = {  # 必須の入力（名前 → (型, 設定)）。これまでの入力はすべてここに残す
         "text": ("STRING", {"multiline": True, "default": ""}),
         "negative_prompt": ("STRING", {"multiline": True, "default": ""}),
         "seed": ("INT", {"default": 1, "min": 0, "max": 0xFFFFFFFFFFFFFFFF}),
@@ -32,7 +33,13 @@ def _inputs(models: list[str], extra: dict) -> dict:
         "lora_1_strength": ("FLOAT", {"default": 0.7, "min": -2.0, "max": 2.0, "step": 0.05}),
         "lora_2": ("STRING", {"default": ""}),
         "lora_2_strength": ("FLOAT", {"default": 1.0, "min": -2.0, "max": 2.0, "step": 0.05}),
-    }}
+    }  # 必須の入力の dict はここまで
+    # 後から足した入力は "optional" に入れる。古いグラフに無くても ComfyUI はエラーにしない
+    return {"required": required, **({"optional": optional} if optional else {})}  # **dict は中身をこの dict に展開する。optional が無ければ何も足さない
+
+
+# 両方のノードに足す入力。オン（既定）なら CLI の既定どおり、ネガティブ側で 22 層目を飛ばす
+UNCOND_LAYER_SKIP = {"uncond_layer_skip": ("BOOLEAN", {"default": True})}  # 入力名 → (型, 設定) の dict
 
 
 def _run(kind: str, p: dict):
@@ -62,7 +69,9 @@ class MossImageMflux:
 
     @classmethod
     def INPUT_TYPES(cls):
-        return _inputs(["sft", "base"], {"quantize": (["8", "6", "5", "4", "3"], {"default": "8"})})
+        return _inputs(["sft", "base"], {"quantize": (["8", "6", "5", "4", "3"], {"default": "8"})},  # 3つ目の引数が "optional" の入力
+                       # model_path: MossYume などを変換したフォルダ。空なら公式のモデルを使う
+                       {"model_path": ("STRING", {"default": ""}), **UNCOND_LAYER_SKIP})  # **で上の dict の中身を足す
 
     def generate(self, **p):
         return _run("mflux", p)
@@ -76,7 +85,9 @@ class MossImageFelix:
 
     @classmethod
     def INPUT_TYPES(cls):
-        return _inputs(["8bit", "compact"], {"turbo": ("BOOLEAN", {"default": True})})
+        return _inputs(["8bit", "compact"], {"turbo": ("BOOLEAN", {"default": True})},  # 同上
+                       # transformer: 変換したフォルダの transformer/。空なら段（8bit / compact）のものを使う
+                       {"transformer": ("STRING", {"default": ""}), **UNCOND_LAYER_SKIP})  # 同上
 
     def generate(self, **p):
         return _run("felix", p)

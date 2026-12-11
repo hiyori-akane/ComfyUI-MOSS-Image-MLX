@@ -48,6 +48,15 @@ class CliCancelled(RuntimeError):
     pass
 
 
+class InputError(ValueError):  # class 名前(親): で親クラスを引き継いだ例外を作る。入力の値が使えないときに投げる
+    pass  # 中身は何も足さない（名前で区別するだけ）
+
+
+# felix 版で --transformer を使うときの --dit-quant。どちらの段も DiT（transformer）は 8 ビット。
+# compact は文章エンコーダーだけ 6 ビットで、DiT は 8bit と同じ（felix 版 README の Tiers の表）
+FELIX_DIT_QUANT = {"8bit": "8", "compact": "8"}  # {キー: 値} は dict（辞書）。段の名前 → --dit-quant の値
+
+
 def find_bin(spec: CliSpec, env: Mapping[str, str] = os.environ, home: Path = Path.home()) -> str:
     """環境変数 → PATH → ~/.local/bin の順に探す。ComfyUI デスクトップ版の PATH には ~/.local/bin が無いことがある。"""
     if env.get(spec.env):
@@ -131,17 +140,42 @@ def _loras(p: dict) -> list[tuple[str, float]]:
     return [(p[f"lora_{i}"].strip(), p[f"lora_{i}_strength"]) for i in (1, 2) if p[f"lora_{i}"].strip()]
 
 
+def _path(p: dict, name: str) -> str:  # -> str は「戻り値は文字列」という型ヒント
+    """追加の入力（パス）を読む。古い保存データには無いので get で既定値 "" にする。~ は展開する"""
+    raw = p.get(name, "").strip()  # get(キー, 既定値) はキーが無いとき既定値を返す。strip は前後の空白を消す
+    return str(Path(raw).expanduser().absolute()) if raw else ""  # A if 条件 else B。~ を展開して絶対パスにする。空なら ""
+
+
+def _skip_off(p: dict) -> bool:  # -> bool は戻り値が True / False
+    """uncond_layer_skip がオフ（False）なら True。入力が無い古いデータはオン扱い"""
+    return not p.get("uncond_layer_skip", True)  # not は真偽を反対にする
+
+
 def build_mflux_args(p: dict, prompt_file: Path, output: Path) -> list[str]:
-    a = ["--model", f"moss-image-{p['model']}", "-q", str(p["quantize"]), "--prompt-file", str(prompt_file), *_common(p)]
+    model_path = _path(p, "model_path")  # 微調整済みモデルのフォルダ（空なら公式のモデル）
+    if model_path:  # 空でない文字列は真として扱われる
+        # フォルダを --model に渡し、元になったモデル（形の情報）を --base-model で伝える
+        model = ["--model", model_path, "--base-model", f"moss-image-{p['model']}"]  # f"...{式}..." は式の値を埋め込む文字列
+    else:  # 指定が無いとき
+        model = ["--model", f"moss-image-{p['model']}"]  # これまでと同じ
+    a = [*model, "-q", str(p["quantize"]), "--prompt-file", str(prompt_file), *_common(p)]  # *リスト はその中身をここに並べる
     for path, strength in _loras(p):
         a += ["--lora", path, str(strength)]
+    if _skip_off(p):  # レイヤースキップを使わないとき
+        a.append("--uncond-skip-layers")  # 値なしで付けると「どの層も飛ばさない」（mflux の引数の説明どおり）
     return a + ["--output", str(output)]
 
 
 def build_felix_args(p: dict, output: Path) -> list[str]:
     a = ["--model", p["model"], *_common(p)]
-    if p["turbo"]:
+    transformer = _path(p, "transformer")  # 差し替える transformer のフォルダ（空なら使わない）
+    if transformer:  # 指定があるとき
+        # 読み込むときに 8 ビットにする。段（8bit / compact）の DiT と同じ量子化にそろえる
+        a += ["--transformer", transformer, "--dit-quant", FELIX_DIT_QUANT[p["model"]]]  # += はリストの後ろにつなげる
+    if p["turbo"] and not transformer:  # turbo は SFT の transformer 専用なので、差し替えたときは付けない
         a.append("--turbo")
+    if _skip_off(p):  # レイヤースキップを使わないとき
+        a += ["--uncond-skip-layers", ""]  # 空の文字列を渡すと「どの層も飛ばさない」（felix 版の引数の説明どおり）
     for path, strength in _loras(p):
         a += ["--lora", f"{path}@{strength}"]
     # プロンプトは位置引数。"-" で始まる JSON でも引数と取り違えないよう -- の後に置く
@@ -224,8 +258,25 @@ def _kill_group(proc: subprocess.Popen) -> None:
         return
 
 
+def check_inputs(kind: str, p: dict, on_log: Callable[[str], None] = print) -> None:  # = print は省略時の既定値。-> None は何も返さない
+    """CLI を動かす前に、追加の入力を確かめる。使えないときは InputError を投げる"""
+    name = "model_path" if kind == "mflux" else "transformer"  # ノードごとのパスの入力名
+    path = _path(p, name)  # 空なら ""
+    if not path:  # 指定が無ければ確かめることは無い
+        return  # ここで関数を抜ける
+    if not Path(path).is_dir():  # フォルダとして存在しない
+        raise InputError(f"{name} のフォルダがありません: {path}")  # raise で例外を投げる（ComfyUI の画面にこの文が出る）
+    if kind == "mflux" and not (Path(path) / "transformer").is_dir():  # mflux は diffusers の形（transformer/ など）を読む
+        raise InputError(f"{name} に transformer/ がありません。変換後のフォルダ（transformer/ と vae/ などがある所）を指定してください: {path}")  # 同上
+    if kind == "felix" and not (Path(path) / "config.json").is_file():  # felix 版は transformer/ の中を直接読む
+        raise InputError(f"{name} に config.json がありません。変換後のフォルダの transformer/ を指定してください: {path}")  # 同上
+    if kind == "felix" and p["turbo"]:  # turbo がオンのまま transformer を差し替えた
+        on_log("[MOSS Image] turbo は SFT の transformer 専用なので、transformer を指定したため turbo をオフにしました")  # 1行だけ知らせる
+
+
 def generate(kind: str, p: dict, **run_kw) -> Path:
     """CLI で1枚作り、PNG の一時ファイルのパスを返す。消すのは呼び出し側。"""
+    check_inputs(kind, p, on_log=lambda s: print(s, file=sys.stderr))  # lambda 引数: 式 は小さな名前のない関数。標準エラー出力（ComfyUI のログ）に出す
     with tempfile.TemporaryDirectory(prefix="moss-mlx-") as d:
         out = Path(d) / "out.png"
         if kind == "mflux":

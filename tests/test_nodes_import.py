@@ -31,6 +31,17 @@ class NodesTest(unittest.TestCase):
         self.assertEqual(nodes.MossImageMflux.RETURN_TYPES, ("IMAGE",))
         self.assertEqual(nodes.MossImageFelix.RETURN_TYPES, ("IMAGE",))
 
+    def test_optional_inputs(self):
+        # 足した入力は "optional" にだけあり、古いグラフ（入力なし）と同じ動きになる既定値を持つ
+        m, f = nodes.MossImageMflux.INPUT_TYPES()["optional"], nodes.MossImageFelix.INPUT_TYPES()["optional"]  # 2つを一度に代入
+        self.assertEqual(set(m), {"model_path", "uncond_layer_skip"})  # set(dict) はキーの集合
+        self.assertEqual(set(f), {"transformer", "uncond_layer_skip"})
+        self.assertEqual(m["model_path"], ("STRING", {"default": ""}))  # 空なら公式のモデル
+        self.assertEqual(f["transformer"], ("STRING", {"default": ""}))  # 空なら段のもの
+        for o in (m, f):  # 両方のノードで
+            self.assertEqual(o["uncond_layer_skip"], ("BOOLEAN", {"default": True}))  # 既定はオン（CLI の既定どおり）
+            self.assertFalse(set(o) & set(required(nodes.MossImageMflux)))  # & は集合の共通部分。必須の入力と名前がかぶらない
+
     def test_defaults(self):
         m, f = required(nodes.MossImageMflux), required(nodes.MossImageFelix)
         self.assertEqual(m["model"][0], ["sft", "base"])

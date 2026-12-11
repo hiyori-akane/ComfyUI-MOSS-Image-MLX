@@ -13,6 +13,7 @@ from moss_cli import (  # noqa: E402
     FELIX, MFLUX, CliCancelled, CliFailed, CliNotFound,
     build_felix_args, build_mflux_args, find_bin, find_uv, generate, parse_progress, resolve_bin,
 )
+from moss_cli import InputError, check_inputs  # noqa: E402  # 追加した例外と確認用の関数。noqa は書式チェックの警告を消す印
 
 FAKE = Path(__file__).resolve().parent / "fake_cli.py"
 FAKE_ENV = Path(__file__).resolve().parent / "fake_env.py"
@@ -73,6 +74,85 @@ class ArgsTest(unittest.TestCase):
         self.assertEqual(parse_progress("step 3/10     76.8 s"), (3, 10))
         self.assertIsNone(parse_progress("Fetching 26 files:   4%|▍  | 1/26 [00:00<00:06,  3.61it/s]"))
         self.assertIsNone(parse_progress("INFO: Using prompt from file"))
+
+
+# 追加した入力を既定値のまま入れた辞書。{**P, ...} は P の中身を写して、後ろのキーを足す（同じキーなら上書き）
+NEW_DEFAULTS = {**P, "model_path": "", "transformer": "", "uncond_layer_skip": True}
+
+
+class FineTuneArgsTest(unittest.TestCase):  # unittest.TestCase を引き継ぐと test_ で始まるメソッドがテストになる
+    """微調整済みモデル（model_path / transformer）と uncond_layer_skip の引数"""
+
+    def setUp(self):  # 各テストの前に呼ばれる
+        self.tmp = tempfile.TemporaryDirectory()  # 使い捨てのフォルダ
+        self.d = Path(self.tmp.name)  # そのパス
+        (self.d / "transformer").mkdir()  # 変換後のフォルダに似せる
+        (self.d / "transformer" / "config.json").write_text("{}")  # felix 版が読む設定ファイルの代わり
+
+    def tearDown(self):  # 各テストの後に呼ばれる
+        self.tmp.cleanup()  # フォルダを消す
+
+    def test_old_prompt_gives_same_argv(self):
+        # 古い保存データ（新しい入力が無い）でも、新しい入力が既定値でも、これまでとまったく同じ argv になる
+        pf, out = Path("/t/p.txt"), Path("/t/o.png")  # 2つの値を一度に代入する
+        old_mflux = ["--model", "moss-image-sft", "-q", "8", "--prompt-file", "/t/p.txt", "--seed", "1", "--steps", "30",
+                     "--guidance", "5.0", "--width", "640", "--height", "2560", "--lora", P["lora_1"], "0.7",
+                     "--output", "/t/o.png"]  # 変更前のコードが作っていた argv（そのまま書き写したもの）
+        self.assertEqual(build_mflux_args(P, pf, out), old_mflux)  # 新しい入力が無いとき
+        self.assertEqual(build_mflux_args(NEW_DEFAULTS, pf, out), old_mflux)  # 新しい入力が既定値のとき
+        old_felix = ["--model", "8bit", "--seed", "1", "--steps", "30", "--guidance", "5.0", "--width", "640",
+                     "--height", "2560", "--turbo", "--lora", P["lora_1"] + "@0.7", "-o", "/t/o.png", "--", P["text"]]  # 同上
+        self.assertEqual(build_felix_args({**P, "model": "8bit"}, out), old_felix)
+        self.assertEqual(build_felix_args({**NEW_DEFAULTS, "model": "8bit"}, out), old_felix)
+
+    def test_mflux_model_path(self):
+        a = build_mflux_args({**P, "model": "base", "model_path": f" {self.d} "}, Path("/t/p.txt"), Path("/t/o.png"))  # 前後の空白は無視する
+        assert_subsequence(a, ["--model", str(self.d), "--base-model", "moss-image-base"])  # フォルダと元のモデル名
+        self.assertEqual(a.count("--model"), 1)  # count は同じ要素の数。--model は1回だけ
+
+    def test_mflux_model_path_expands_home(self):
+        a = build_mflux_args({**P, "model_path": "~/MossYume"}, Path("/t/p.txt"), Path("/t/o.png"))  # ~ 付きのパス
+        assert_subsequence(a, ["--model", str(Path.home() / "MossYume"), "--base-model", "moss-image-sft"])  # ~ が展開される
+
+    def test_mflux_uncond_skip_off(self):
+        a = build_mflux_args({**P, "uncond_layer_skip": False}, Path("/t/p.txt"), Path("/t/o.png"))  # スキップを使わない
+        i = a.index("--uncond-skip-layers")  # index は要素の位置を返す（無ければエラー）
+        self.assertEqual(a[i + 1], "--output")  # 値を付けずに次の引数が続く（mflux では「どの層も飛ばさない」）
+
+    def test_felix_transformer_disables_turbo(self):
+        for model in ("8bit", "compact"):  # 両方の段で確かめる
+            a = build_felix_args({**P, "model": model, "turbo": True, "transformer": str(self.d / "transformer")},
+                                 Path("/t/o.png"))  # turbo がオンのまま
+            assert_subsequence(a, ["--transformer", str(self.d / "transformer"), "--dit-quant", "8"])  # どちらも DiT は 8 ビット
+            self.assertNotIn("--turbo", a)  # turbo は付けない
+
+    def test_felix_uncond_skip_off(self):
+        a = build_felix_args({**P, "model": "8bit", "uncond_layer_skip": False}, Path("/t/o.png"))
+        assert_subsequence(a, ["--uncond-skip-layers", ""])  # 空の文字列を値にする（felix 版では「どの層も飛ばさない」）
+        self.assertLess(a.index("--uncond-skip-layers"), a.index("--"))  # プロンプトの前（-- より前）にある
+
+    def test_check_inputs_missing_dir(self):
+        with self.assertRaisesRegex(InputError, "フォルダがありません"):  # この中でその文を含む InputError が起きること
+            check_inputs("mflux", {**P, "model_path": str(self.d / "nope")})
+        with self.assertRaisesRegex(InputError, "フォルダがありません"):  # ファイルはフォルダとして扱わない
+            check_inputs("felix", {**P, "transformer": str(self.d / "transformer" / "config.json")})
+
+    def test_check_inputs_wrong_level(self):
+        with self.assertRaisesRegex(InputError, "transformer/ がありません"):  # mflux に transformer/ そのものを渡した
+            check_inputs("mflux", {**P, "model_path": str(self.d / "transformer")})
+        with self.assertRaisesRegex(InputError, "config.json がありません"):  # felix 版に1つ上のフォルダを渡した
+            check_inputs("felix", {**P, "transformer": str(self.d)})
+
+    def test_check_inputs_ok_and_turbo_warning(self):
+        logs = []  # 出したログをためる
+        check_inputs("mflux", {**P, "model_path": str(self.d)}, on_log=logs.append)  # 正しいフォルダなら何も起きない
+        check_inputs("felix", {**P, "turbo": False, "transformer": str(self.d / "transformer")}, on_log=logs.append)
+        self.assertEqual(logs, [])  # 警告も出ない
+        check_inputs("felix", {**P, "turbo": True, "transformer": str(self.d / "transformer")}, on_log=logs.append)
+        self.assertEqual(len(logs), 1)  # turbo をオフにしたことを1行だけ知らせる
+        self.assertIn("turbo", logs[0])
+        check_inputs("felix", P, on_log=logs.append)  # 古いデータ（入力なし）は何も確かめない
+        self.assertEqual(len(logs), 1)
 
 
 class FindBinTest(unittest.TestCase):
@@ -268,6 +348,25 @@ class GenerateTest(unittest.TestCase):
         out.unlink()
         logged = json.loads(self.log.read_text(encoding="utf-8"))
         self.assertEqual(logged["argv"][-1], P["text"])
+
+    def test_generate_felix_with_transformer(self):
+        # transformer を指定すると、偽の CLI に --transformer と --dit-quant が渡り、--turbo は渡らない
+        self.mode("ok")  # 成功する偽の CLI
+        tdir = Path(self.tmp.name) / "conv" / "transformer"  # 変換後の transformer/ に似せたフォルダ
+        tdir.mkdir(parents=True)  # 途中のフォルダごと作る
+        (tdir / "config.json").write_text("{}")
+        out = generate("felix", {**P, "model": "8bit", "transformer": str(tdir)})  # turbo は P のまま True
+        out.unlink()  # 作られた PNG を消す
+        argv = json.loads(self.log.read_text(encoding="utf-8"))["argv"]  # 偽の CLI が受け取った引数
+        assert_subsequence(argv, ["--transformer", str(tdir), "--dit-quant", "8"])
+        self.assertNotIn("--turbo", argv)
+
+    def test_generate_bad_path_does_not_run_cli(self):
+        # パスが無ければ、CLI を動かす前に止まる
+        self.mode("ok")
+        with self.assertRaises(InputError):
+            generate("mflux", {**P, "model_path": str(Path(self.tmp.name) / "nope")})
+        self.assertFalse(self.log.exists())  # 偽の CLI は呼ばれていない（引数のログが無い）
 
     def test_generate_fail(self):
         self.mode("fail")
