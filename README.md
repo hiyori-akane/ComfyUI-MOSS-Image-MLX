@@ -32,7 +32,7 @@ git clone https://github.com/hiyori-akane/ComfyUI-MOSS-Image-MLX.git
 - 入るもの：mflux は修正の入った main のコミット（`54619d6`）、felix 版は `moss-image-mlx==0.2.0`。PyPI の mflux 0.24.0 は、長いプロンプト（4コマの JSON など）で真っ黒になるためです。
 - ComfyUI の Python 環境には何も入れません。felix 版の `transformers>=5.3` などが、ComfyUI や他のカスタムノードとぶつからないようにするためです。
 - 環境は [uv](https://docs.astral.sh/uv/) で作ります（Python 3.12）。uv は Comfy Desktop に同梱されています。uv が無いときは、ComfyUI の Python（3.11 以上が必要）の `venv` と `pip` で作ります。
-- 初回はパッケージの取得に数分かかります。様子は ComfyUI のログに出ます。モデルの重みは、さらに CLI が初回に Hugging Face から取ってきます。
+- 初回はパッケージの取得に数分かかります。様子は ComfyUI のログに出ます。モデルファイル（.safetensors）は、そのあと CLI が初回に Hugging Face から取ってきます。
 - 環境が壊れたとき（基になる Python が消えたなど）は、次の実行で作り直します。手で作り直すなら `.venv-*` フォルダを消します。
 
 ### 自分で入れた CLI を使う
@@ -64,7 +64,7 @@ uv の場所は、環境変数 `MOSS_UV` で指定できます。
 
 - 実行の前に、ComfyUI が持っているモデルを解放します。MLX が統合メモリを使うためです。
 - 実行中に ComfyUI でキャンセルすると、CLI のプロセスを止めます。
-- 初回はモデルの重みを Hugging Face から取ってきます（数十 GB、時間がかかります）。felix 版の重みは [`VisualInference/MOSS-Image-SFT-MLX-8bit`](https://huggingface.co/VisualInference/MOSS-Image-SFT-MLX-8bit) です。重みのライセンスは各配布元で確認してください。
+- 初回はモデルファイル（.safetensors）を Hugging Face から取ってきます（数十 GB、時間がかかります）。felix 版のモデルファイルは [`VisualInference/MOSS-Image-SFT-MLX-8bit`](https://huggingface.co/VisualInference/MOSS-Image-SFT-MLX-8bit) にあります。モデルのライセンスは各配布元で確認してください。
 
 ## 微調整したモデルを使う
 
@@ -89,7 +89,7 @@ MOSS-Image を微調整したモデル（MossYume など）は、`model_path` / 
 
 MossYume は ComfyUI 用の1ファイル（`diffusion_models/MossYume_v02.safetensors`、bf16、10,164,655,808 バイト）で配られています。1層ごとに q/k/v が1つのキー（`proj.qkv.weight`）にまとまっているので、mflux と felix 版はそのままでは読めません。[`tools/convert_mossyume.py`](./tools/convert_mossyume.py) で diffusers の形に変換してから、`model_path` / `transformer` に入れて使います。MOSS-Image-Base を微調整したほかのモデルも、同じ形（ComfyUI 用の1ファイルで、q/k/v がまとまっている）なら、同じ手順で変換できます。
 
-**このリポジトリにモデルの重みは入っていません。** MossYume のファイルは、各自で Hugging Face から取ってきてください。重みのライセンスとモデルカードは、配布元で確認してください。
+**このリポジトリにモデルファイル（.safetensors）は入っていません。** MossYume のファイルは、各自で Hugging Face から取ってきてください。モデルのライセンスとモデルカードは、配布元で確認してください。
 
 ### 変換スクリプトがすること
 
@@ -275,7 +275,7 @@ M1 Max 64GB、ComfyUI デスクトップ版で確かめました。
 
 MIT（[LICENSE](./LICENSE)）。mflux は MIT、moss-image-mlx は Apache-2.0 です。
 
-このリポジトリにモデルの重みは入っていません。ノードと変換スクリプトが使うモデルは、次の配布元のものです。
+このリポジトリにモデルファイル（.safetensors）は入っていません。ノードと変換スクリプトが使うモデルは、次の配布元のものです。
 
 - [MOSS-Image](https://github.com/OpenMOSS/MOSS-Image)（[OpenMOSS-Team/MOSS-Image-Base](https://huggingface.co/OpenMOSS-Team/MOSS-Image-Base) など）：OpenMOSS-Team、Apache-2.0
 - [MossYume](https://huggingface.co/duongve/MossYume)（MOSS-Image-Base の微調整）：duongve、Apache-2.0
