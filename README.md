@@ -135,7 +135,7 @@ OUT=~/models/MossYume-v02-diffusers
 python3 tools/convert_mossyume.py --src "$SRC" --base "$BASE" --out "$OUT" --dry-run
 ```
 
-MossYume v0.2 では、次のような表示になります（パスと、キーの対応の例は一部を省いています）。
+MossYume v0.2 では、次のような表示になります（パスと、キーの対応の例と、次に試すコマンドは一部を省いています）。
 
 ```
 入力: .../MossYume_v02.safetensors（10.16 GB、テンソル 379 個）
@@ -147,6 +147,12 @@ MossYume v0.2 では、次のような表示になります（パスと、キー
     ...
 基準: .../transformer（テンソル 463 個）
 基準（transformer）との突き合わせ: 一致しました
+
+--dry-run なので何も書きませんでした。
+次に試すコマンド（mflux）:
+  ...
+次に試すコマンド（felix 版。--turbo は付けない）:
+  ...
 ```
 
 - MossYume には `rope.bands` も入っているので、入力は 379 個です（基準の 463 個 − 42 層 × 2）。
@@ -176,7 +182,6 @@ python3 tools/convert_mossyume.py --src "$SRC" --base "$BASE" --out "$OUT"
 - felix 版の turbo は使えません。turbo は SFT の transformer 専用のためです。`transformer` を入れると、ノードが turbo を自動でオフにします。
 - `$OUT` の `vae/`、`text_encoder/`、`tokenizer/` などは、Base の snapshot へのシンボリックリンクです。Hugging Face のキャッシュを整理して Base を消すと、`$OUT` も使えなくなります。
 - ComfyUI の標準のサンプラー（モデルカードのおすすめは `er_sde` / `simple`）で作った画像とは、同じ seed でも同じになりません。mflux と felix 版は、それぞれ自分のスケジュールで生成するためです。
-- `model_path` / `transformer` のパスは、`/` で始まる絶対パスか、`~` で始めて書きます。相対パスは ComfyUI を起動したフォルダから数えられるので、思った場所にならないことがあります。
 
 ### 動作確認（MossYume）
 

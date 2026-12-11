@@ -1,4 +1,5 @@
 """MOSS-Image の MLX 版 CLI（mflux / felix 版）を子プロセスで呼ぶ。ComfyUI には依存しない。"""
+from __future__ import annotations  # 型ヒントの「str | None」などを Python 3.9 でも書けるようにする（型ヒントを実行時に評価しなくなる）
 import collections
 import queue
 import os

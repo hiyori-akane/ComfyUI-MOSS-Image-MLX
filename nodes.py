@@ -4,6 +4,7 @@
 取り込み済みの画像を再生成できなくなるので変えない。入力を足すときは既定値を必ず付ける。
 足す入力は "optional" に置き、コードでは p.get(名前, 既定値) で読む。古い PNG のグラフには無いため。
 """
+from __future__ import annotations  # 型ヒントの「dict | None」などを Python 3.9 でも書けるようにする（型ヒントを実行時に評価しなくなる）
 import comfy.model_management as mm
 import comfy.utils
 import numpy as np
